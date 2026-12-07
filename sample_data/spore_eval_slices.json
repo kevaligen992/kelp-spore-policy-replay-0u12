@@ -1,0 +1,29 @@
+{
+  "k": 3,
+  "slices": [
+    {
+      "slice_id": "SLICE-SGW-NORMAL",
+      "sea_area": "SGW",
+      "predicted_ids": ["LOT-SGW-901-A", "LOT-LSH-B013-A", "LOT-SGW-901-B"],
+      "relevant_ids": ["LOT-SGW-901-A", "LOT-SGW-901-B"]
+    },
+    {
+      "slice_id": "SLICE-GWU-EMPTY-REL",
+      "sea_area": "GWU",
+      "predicted_ids": ["LOT-YTA-ZK1-A"],
+      "relevant_ids": []
+    },
+    {
+      "slice_id": "SLICE-SSA-EMPTY-PRED",
+      "sea_area": "SSA",
+      "predicted_ids": [],
+      "relevant_ids": ["LOT-SSA-HJ901-H"]
+    },
+    {
+      "slice_id": "SLICE-ZZD-ALL-NEG",
+      "sea_area": "ZZD",
+      "predicted_ids": ["LOT-YTA-ZK1-A", "LOT-GWU-ZK1-X"],
+      "relevant_ids": ["LOT-ZZD-DF2-A"]
+    }
+  ]
+}

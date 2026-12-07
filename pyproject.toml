@@ -1,0 +1,15 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kelp-spore-recall"
+version = "0.1.0"
+description = "Deep-sea kelp spore-curtain multi-channel recall, red-tide quarantine arbitration, IPS calibration, and quota allocation engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

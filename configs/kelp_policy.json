@@ -1,0 +1,79 @@
+{
+  "revision": 1,
+  "policy_id": "kelp-policy-2026w48",
+  "published_by": "mariculture-quarantine-board",
+  "published_at_utc": "2026-11-28T06:00:00Z",
+  "rrf_k": 60,
+  "rrf_weight": 0.58,
+  "zscore_weight": 0.42,
+  "ips_min_propensity": 0.05,
+  "calibration_temperature": 1.25,
+  "ood_energy_cutoff": -1.15,
+  "default_rules": [
+    {
+      "rule_id": "RULE-EMBARGO-GWU-2026",
+      "sea_area": "GWU",
+      "cultivar": "*",
+      "action": "EMBARGO_BAN",
+      "priority_tier": 100,
+      "max_sst_c": 19.5,
+      "max_pst_ug_100g": 80.0,
+      "max_algal_cells_per_l": 50000,
+      "effective_from_utc": "2026-11-25T00:00:00Z",
+      "effective_until_utc": "2026-12-20T00:00:00Z",
+      "reason": "连江官坞局部米氏凯伦藻赤潮伴随暖流超温禁运"
+    },
+    {
+      "rule_id": "RULE-TOXIN-SGW-NORTH",
+      "sea_area": "SGW",
+      "cultivar": "*",
+      "action": "TOXIN_OVERLIMIT",
+      "priority_tier": 85,
+      "max_sst_c": 16.5,
+      "max_pst_ug_100g": 65.0,
+      "max_algal_cells_per_l": 35000,
+      "effective_from_utc": "2026-11-20T00:00:00Z",
+      "effective_until_utc": "2026-12-31T00:00:00Z",
+      "reason": "桑沟湾麻痹性贝毒与赤潮藻密度红线阈值"
+    },
+    {
+      "rule_id": "RULE-THERMAL-ZZD",
+      "sea_area": "ZZD",
+      "cultivar": "DF-2",
+      "action": "THERMAL_BLEACH_CUTOFF",
+      "priority_tier": 70,
+      "max_sst_c": 14.8,
+      "max_pst_ug_100g": 75.0,
+      "max_algal_cells_per_l": 40000,
+      "effective_from_utc": "2026-11-15T00:00:00Z",
+      "effective_until_utc": "2026-12-25T00:00:00Z",
+      "reason": "獐子岛东方二号深水冷系苗帘表层水温超温白化拦截"
+    },
+    {
+      "rule_id": "RULE-HOLD-SSA",
+      "sea_area": "SSA",
+      "cultivar": "*",
+      "action": "QUARANTINE_HOLD",
+      "priority_tier": 55,
+      "max_sst_c": 18.0,
+      "max_pst_ug_100g": 70.0,
+      "max_algal_cells_per_l": 30000,
+      "effective_from_utc": "2026-11-22T00:00:00Z",
+      "effective_until_utc": "2026-12-18T00:00:00Z",
+      "reason": "霞浦三沙湾藻密度临近预警暂扣复检"
+    },
+    {
+      "rule_id": "RULE-ALLOW-SGW-STD",
+      "sea_area": "SGW",
+      "cultivar": "HJ-901",
+      "action": "CONDITIONAL_RELEASE",
+      "priority_tier": 20,
+      "max_sst_c": 17.5,
+      "max_pst_ug_100g": 80.0,
+      "max_algal_cells_per_l": 45000,
+      "effective_from_utc": "2026-11-01T00:00:00Z",
+      "effective_until_utc": "2027-01-15T00:00:00Z",
+      "reason": "荣成黄海一号耐温品系常规放行窗口"
+    }
+  ]
+}

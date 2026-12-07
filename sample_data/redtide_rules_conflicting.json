@@ -1,0 +1,65 @@
+{
+  "unordered_rules": [
+    {
+      "rule_id": "RULE-LOW-ALLOW",
+      "sea_area": "SGW",
+      "cultivar": "HJ-901",
+      "action": "CONDITIONAL_RELEASE",
+      "priority_tier": 20,
+      "max_sst_c": 17.5,
+      "max_pst_ug_100g": 80.0,
+      "max_algal_cells_per_l": 45000,
+      "effective_from_utc": "2026-11-01T00:00:00Z",
+      "effective_until_utc": "2027-01-01T00:00:00Z",
+      "reason": "常规耐温放行"
+    },
+    {
+      "rule_id": "RULE-MID-HOLD",
+      "sea_area": "SGW",
+      "cultivar": "*",
+      "action": "QUARANTINE_HOLD",
+      "priority_tier": 55,
+      "max_sst_c": 15.0,
+      "max_pst_ug_100g": 50.0,
+      "max_algal_cells_per_l": 25000,
+      "effective_from_utc": "2026-11-28T00:00:00+08:00",
+      "effective_until_utc": "2026-12-10T00:00:00+08:00",
+      "reason": "高密度藻类预警暂扣"
+    },
+    {
+      "rule_id": "RULE-HIGH-TOXIN",
+      "sea_area": "SGW",
+      "cultivar": "*",
+      "action": "TOXIN_OVERLIMIT",
+      "priority_tier": 85,
+      "max_sst_c": 16.0,
+      "max_pst_ug_100g": 40.0,
+      "max_algal_cells_per_l": 20000,
+      "effective_from_utc": "2026-11-29T00:00:00Z",
+      "effective_until_utc": "2026-12-12T00:00:00Z",
+      "reason": "PST 毒素超限阻断"
+    },
+    {
+      "rule_id": "RULE-TOP-EMBARGO",
+      "sea_area": "SGW",
+      "cultivar": "HJ-901",
+      "action": "EMBARGO_BAN",
+      "priority_tier": 100,
+      "max_sst_c": 12.0,
+      "max_pst_ug_100g": 20.0,
+      "max_algal_cells_per_l": 10000,
+      "effective_from_utc": "2026-11-30T00:00:00Z",
+      "effective_until_utc": "2026-12-08T00:00:00Z",
+      "reason": "桑沟湾北片临时赤潮全面禁运"
+    }
+  ],
+  "probe_lot": {
+    "curtain_id": "LOT-SGW-PROBE",
+    "sea_area": "SGW",
+    "cultivar": "HJ-901",
+    "sst_c": 13.5,
+    "pst_ug_100g": 55.0,
+    "algal_cells_per_l": 28000,
+    "observed_at": "2026-12-02T03:00:00Z"
+  }
+}

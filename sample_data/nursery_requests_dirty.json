@@ -1,0 +1,60 @@
+{
+  "requests": [
+    {
+      "request_id": "REQ-CLEAN-SGW-01",
+      "sea_area": "荣成桑沟湾",
+      "cultivar": "黄海一号",
+      "sst_c": 11.4,
+      "salinity_psu": 31.3,
+      "raft_depth_m": 5.0,
+      "requested_quota": 37,
+      "observed_at": "2026-12-01T10:30:00+08:00",
+      "keywords": ["deep-raft", "high-yield", "cold-current"]
+    },
+    {
+      "request_id": "REQ-FAHRENHEIT-ZZD-02",
+      "sea_area": "ZZD",
+      "cultivar": "DF-2",
+      "sst_value": 50.0,
+      "sst_unit": "F",
+      "salinity_psu": 32.0,
+      "raft_depth_m": 7.0,
+      "requested_quota": 25,
+      "observed_at": "2026-12-01T04:00:00Z",
+      "keywords": ["offshore", "cold-water"]
+    },
+    {
+      "request_id": "REQ-DIRTY-TEMP-03",
+      "sea_area": "SGW",
+      "cultivar": "HJ-901",
+      "sst_c": 46.5,
+      "salinity_psu": 31.5,
+      "raft_depth_m": 5.0,
+      "requested_quota": 20,
+      "observed_at": "2026-12-01T08:00:00Z",
+      "keywords": ["rongcheng"]
+    },
+    {
+      "request_id": "REQ-DIRTY-SALINITY-04",
+      "sea_area": "LSH",
+      "cultivar": "B013",
+      "sst_c": 10.0,
+      "salinity_psu": 4.2,
+      "raft_depth_m": 6.0,
+      "requested_quota": 15,
+      "observed_at": "2026-12-01T08:00:00Z",
+      "keywords": ["lushun"]
+    },
+    {
+      "request_id": "REQ-OOD-TROPICAL-05",
+      "sea_area": "YTA",
+      "cultivar": "ZK-1",
+      "sst_c": 26.8,
+      "salinity_psu": 38.5,
+      "raft_depth_m": 1.5,
+      "requested_quota": 12,
+      "observed_at": "2026-12-01T08:00:00Z",
+      "keywords": ["tropical-warm-reef", "unknown-exotic-algae"]
+    }
+  ]
+}
