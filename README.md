@@ -14,6 +14,7 @@
 - `src/kelp_spore_recall/redtide_rule_hub/`：SQLite WAL `BEGIN IMMEDIATE` 规则发版/回滚及下游缓存失效广播
 - `src/kelp_spore_recall/kelp_dispatch_log/`：SHA-256 防篡改台账与临时文件原子 JSON 导出
 - `src/kelp_spore_recall/spore_recall_eval/`：空集与全负分桶安全的离线检索指标评测
+- `src/kelp_spore_recall/spore_replay_compare/`：两版召回/禁运规则冻结快照的历史请求影子回放、断点续跑、成活记录撤回扇出停用与分海区可用范围对照
 - `src/kelp_spore_recall/quarantine_wal.py`：SQLite WAL 持久层与不可写路径降级保护
 - `src/kelp_spore_recall/pipeline.py`、`cli.py`、`server.py`：全链路调度编排、CLI 子命令与 HTTP JSON API
 
@@ -42,6 +43,24 @@ PYTHONPATH=src python3 -m kelp_spore_recall.cli rules --action status
 
 # 运行离线评测探针
 PYTHONPATH=src python3 -m kelp_spore_recall.cli eval --eval-file sample_data/spore_eval_slices.json --k 3
+
+# 两版规则影子回放同批历史调拨请求（独立回放库，不写正式台账/配额），输出分海区对照
+PYTHONPATH=src python3 -m kelp_spore_recall.cli replay --action run \
+  --run-id REPLAY-BATCH-01 --replay-db /tmp/kelp_replay/batch01.sqlite \
+  --baseline-revision 1 --candidate-policy-file configs/kelp_policy_candidate.json --top-k 3
+
+# 评测中断后续跑（按 run/arm/request 检查点跳过已完成项）
+PYTHONPATH=src python3 -m kelp_spore_recall.cli replay --action resume \
+  --run-id REPLAY-BATCH-01 --replay-db /tmp/kelp_replay/batch01.sqlite --top-k 3
+
+# 迟到的成活记录撤回：扇出停用所有引用该记录的海区结论，重判报告可用范围
+PYTHONPATH=src python3 -m kelp_spore_recall.cli replay --action withdraw \
+  --run-id REPLAY-BATCH-01 --replay-db /tmp/kelp_replay/batch01.sqlite \
+  --withdrawal-file sample_data/survival_withdrawals.json
+
+# 只读取分海区对照报告
+PYTHONPATH=src python3 -m kelp_spore_recall.cli replay --action report \
+  --run-id REPLAY-BATCH-01 --replay-db /tmp/kelp_replay/batch01.sqlite
 ```
 
 ### 3. 启动 HTTP 服务与 Docker Compose
@@ -68,6 +87,9 @@ curl -s http://127.0.0.1:20009/routes
 - `GET /api/ledger/entries`：查询哈希链调度与拦截台账及完整链条校验结果
 - `POST /api/ledger/export`：原子临时文件写入并导出台账 JSON 快照
 - `POST /api/eval/metrics`：计算切片级 Recall@k、NDCG@k 与 MRR
+- `POST /api/replay/runs`：按冻结的两版策略快照启动/续跑历史请求影子回放，返回分海区对照
+- `GET /api/replay/runs`：查询回放报告与系统判定的海区可用范围（`run_id` 必填）
+- `POST /api/replay/withdrawals`：登记迟到的成活记录撤回并扇出停用相关海区结论
 
 ## 设计与规格文档
 

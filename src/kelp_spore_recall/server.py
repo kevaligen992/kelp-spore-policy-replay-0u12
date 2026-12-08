@@ -16,6 +16,11 @@ from kelp_spore_recall.pipeline import KelpSporePipeline
 from kelp_spore_recall.quarantine_wal import StalePolicyRevisionError
 from kelp_spore_recall.redtide_rule_hub.contracts import RulePublishRequest, RuleRollbackRequest
 from kelp_spore_recall.spore_query_intake.contracts import SporeIntakeValidationError
+from kelp_spore_recall.spore_replay_compare.contracts import (
+    ReplayArm,
+    ReplayRunRequest,
+    WithdrawalMessage,
+)
 
 ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/healthz", "summary": "Service health and active config_hash"},
@@ -28,6 +33,9 @@ ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/rules/rollback", "summary": "Optimistic-locked red-tide rule rollback"},
     {"method": "POST", "path": "/api/ledger/export", "summary": "Atomic JSON snapshot export of hash-chained ledger"},
     {"method": "POST", "path": "/api/eval/metrics", "summary": "Offline Recall@k, NDCG@k, and MRR evaluation"},
+    {"method": "POST", "path": "/api/replay/runs", "summary": "Start or resume a frozen two-policy historical-request replay"},
+    {"method": "GET", "path": "/api/replay/runs", "summary": "Fetch a replay comparison report with sea-area usable scope"},
+    {"method": "POST", "path": "/api/replay/withdrawals", "summary": "Apply late survival-record withdrawals and suspend fan-out conclusions"},
 )
 
 
@@ -149,6 +157,23 @@ class KelpRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/replay/runs":
+            try:
+                run_id = query_params.get("run_id", [None])[0]
+                if not run_id:
+                    raise ValueError("run_id query parameter is required")
+                replay_db = query_params.get("replay_db", [None])[0] or str(
+                    Path(tempfile.gettempdir()) / "kelp_replay" / f"{run_id}.sqlite"
+                )
+                replay_service = pipeline.build_replay_service(replay_db)
+                report = replay_service.get_run_report(run_id)
+                self._send_json(HTTPStatus.OK, self._envelope(report.to_dict()))
+            except LookupError as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, self._error_envelope("REPLAY_RUN_NOT_FOUND", str(exc)))
+            except (ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, self._error_envelope("INVALID_REPLAY_QUERY", str(exc)))
+            return
+
         self._send_json(HTTPStatus.NOT_FOUND, self._error_envelope("ROUTE_NOT_FOUND", f"unknown GET route: {path}"))
 
     def do_POST(self) -> None:
@@ -227,7 +252,84 @@ class KelpRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.BAD_REQUEST, self._error_envelope("INVALID_EVAL_INPUT", str(exc)))
             return
 
+        if path == "/api/replay/runs":
+            try:
+                run_id = str(body["run_id"]).strip()
+                replay_db = str(body.get("replay_db") or (
+                    Path(tempfile.gettempdir()) / "kelp_replay" / f"{run_id}.sqlite"
+                ))
+                replay_service = pipeline.build_replay_service(replay_db)
+                baseline_snapshot, candidate_snapshot = _freeze_http_snapshots(replay_service, body)
+                run_request = ReplayRunRequest(
+                    run_id=run_id,
+                    requests=tuple(body["requests"]),
+                    baseline_snapshot=baseline_snapshot,
+                    candidate_snapshot=candidate_snapshot,
+                    top_k=int(body.get("top_k", 8)),
+                    eval_k=int(body.get("eval_k", 3)),
+                )
+                report = replay_service.start_or_resume_run(run_request)
+                self._send_json(
+                    HTTPStatus.OK,
+                    self._envelope({"replay_db": replay_db, "report": report.to_dict()}),
+                )
+            except LookupError as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, self._error_envelope("POLICY_REVISION_NOT_FOUND", str(exc)))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, self._error_envelope("INVALID_REPLAY_INPUT", str(exc)))
+            return
+
+        if path == "/api/replay/withdrawals":
+            try:
+                run_id = str(body["run_id"]).strip()
+                replay_db = str(body.get("replay_db") or (
+                    Path(tempfile.gettempdir()) / "kelp_replay" / f"{run_id}.sqlite"
+                ))
+                replay_service = pipeline.build_replay_service(replay_db)
+                messages = [WithdrawalMessage.from_mapping(item) for item in body.get("withdrawals", [])]
+                if not messages:
+                    raise ValueError("withdrawals must be a non-empty JSON array")
+                report = replay_service.register_withdrawals(run_id, messages)
+                self._send_json(HTTPStatus.OK, self._envelope(report.to_dict()))
+            except LookupError as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, self._error_envelope("REPLAY_RUN_NOT_FOUND", str(exc)))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, self._error_envelope("INVALID_WITHDRAWAL_INPUT", str(exc)))
+            return
+
         self._send_json(HTTPStatus.NOT_FOUND, self._error_envelope("ROUTE_NOT_FOUND", f"unknown POST route: {path}"))
+
+
+def _freeze_http_snapshots(replay_service, body: dict[str, Any]):
+    """Resolve baseline/candidate snapshots from revision pointers or inline policy payloads."""
+    baseline_raw = body.get("baseline_snapshot")
+    if isinstance(baseline_raw, dict):
+        baseline_snapshot = replay_service.snapshot_policy_payload(
+            ReplayArm.BASELINE,
+            baseline_raw.get("payload", baseline_raw),
+            revision=int(baseline_raw.get("revision", 0)),
+            policy_id=str(baseline_raw.get("policy_id", "")),
+        )
+    else:
+        baseline_snapshot = replay_service.snapshot_policy_revision(
+            ReplayArm.BASELINE, int(body.get("baseline_revision", 1))
+        )
+
+    candidate_raw = body.get("candidate_snapshot")
+    if isinstance(candidate_raw, dict):
+        candidate_snapshot = replay_service.snapshot_policy_payload(
+            ReplayArm.CANDIDATE,
+            candidate_raw.get("payload", candidate_raw),
+            revision=int(candidate_raw.get("revision", 0)),
+            policy_id=str(candidate_raw.get("policy_id", "")),
+        )
+    elif body.get("candidate_revision"):
+        candidate_snapshot = replay_service.snapshot_policy_revision(
+            ReplayArm.CANDIDATE, int(body["candidate_revision"])
+        )
+    else:
+        raise ValueError("MISSING_CANDIDATE_POLICY: candidate_snapshot payload or candidate_revision required")
+    return baseline_snapshot, candidate_snapshot
 
 
 def main() -> None:

@@ -62,3 +62,16 @@ $$S_{\text{fused}}(c) = w_{\text{rrf}} \cdot \frac{\text{RRF}(c)}{\max_j \text{R
 - `EMPTY_RELEVANT_SET`：真值相关集合为空，跳过宏平均分母并计数，杜绝除零。
 - `EMPTY_PREDICTIONS`：预测结果为空且真值非空，记该切片指标为 `0.0` 并单独统计。
 - `ALL_NEGATIVE_BUCKET`：预测集合与相关集合全无交集，独立归类为全负分桶以便定位召回盲区。
+
+## 7. 两版规则回放对照与海区可用性 (`spore_replay_compare`)
+
+- **策略快照 `PolicySnapshot`**：开跑时冻结的 `(arm, revision, policy_id, config_hash, payload)`；`arm ∈ {BASELINE, CANDIDATE}`。回放全程按快照内的融合超参、`default_rules` 与校准参数计算，线上版本指针变化不影响回放。
+- **单请求回放状态 `ReplayOutcomeStatus`**：`DISPATCH_APPROVED` / `ALL_QUARANTINED` / `OOD_REJECTED` / `INTAKE_REJECTED`。脏请求不抛出，按 `INTAKE_REJECTED` 记录 `error_code` 并继续后续请求。
+- **影子安全不变量**：回放不写 `dispatch_chain_entries`、不改 `available_curtains`；回放表（`replay_runs`、`replay_outcomes`、`replay_conclusions`、`replay_conclusion_evidence`、`replay_withdrawals`）仅存在于独立回放库。
+- **断点续跑键**：主键 `(run_id, arm, request_id)` 幂等；`processed_requests` 以基线臂已落盘结果计数，`pending_requests = total_requests - processed_requests`。
+- **成活证据与撤回**：证据 ID 约定 `SURV-<curtain_id>`；一条证据可被多个 `(sea_area, arm)` 结论引用。撤回 `WithdrawalMessage` 按 `(run_id, survival_record_id)` 幂等登记，引用该证据的结论全部置 `SUSPENDED` 并记录 `withdrawn_evidence_ids`。
+- **报告可用范围 `RunUsableScope`**：
+  - `FULLY_USABLE`：无任何海区结论被停用；
+  - `PARTIALLY_USABLE`：存在停用海区但仍有 `ACTIVE` 海区；
+  - `UNUSABLE`：全部海区结论停用或尚无对照结果。
+- **分海区对齐指标**：对每个海区，以基线臂 `allowed_ids` 为相关集合、候选臂 `allowed_ids` 为预测集合，复用第 6 节评测器计算 `Recall@k`、`NDCG@k`、`MRR`，并给出两臂 `allocated_total / approved / blocked / ood_rejected` 的差值 `delta`。

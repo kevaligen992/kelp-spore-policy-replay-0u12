@@ -1,0 +1,11 @@
+{
+  "batch_id": "SURVIVAL-WITHDRAWAL-LATE",
+  "withdrawals": [
+    {
+      "survival_record_id": "SURV-LOT-SGW-901-A",
+      "withdrawn_at_utc": "2026-12-03T09:20:00Z",
+      "reason": "苗场复核发现附着密度采样污染，历史成活率记录撤回",
+      "source": "nursery-survival-feed"
+    }
+  ]
+}

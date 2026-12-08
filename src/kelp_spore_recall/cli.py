@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -13,6 +14,11 @@ from kelp_spore_recall.quarantine_wal import StalePolicyRevisionError
 from kelp_spore_recall.pipeline import KelpSporePipeline
 from kelp_spore_recall.redtide_rule_hub.contracts import RulePublishRequest, RuleRollbackRequest
 from kelp_spore_recall.spore_query_intake.contracts import SporeIntakeValidationError
+from kelp_spore_recall.spore_replay_compare.contracts import (
+    ReplayArm,
+    ReplayRunRequest,
+    WithdrawalMessage,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,6 +60,39 @@ def build_parser() -> argparse.ArgumentParser:
     eval_parser.add_argument("--eval-file", default="sample_data/spore_eval_slices.json")
     eval_parser.add_argument("--k", type=int, default=3)
 
+    replay_parser = subparsers.add_parser(
+        "replay", help="Replay historical dispatch requests under two frozen recall/quarantine policies"
+    )
+    replay_parser.add_argument(
+        "--action", choices=["run", "resume", "report", "withdraw"], default="run"
+    )
+    replay_parser.add_argument("--run-id", default="REPLAY-BATCH-01")
+    replay_parser.add_argument("--request-file", default="sample_data/historical_dispatch_requests.json")
+    replay_parser.add_argument("--replay-db", default="", help="Dedicated replay WAL SQLite path")
+    replay_parser.add_argument(
+        "--baseline-revision", type=int, default=1, help="Source policy-store revision for the baseline arm"
+    )
+    replay_parser.add_argument(
+        "--candidate-revision",
+        type=int,
+        default=0,
+        help="Source policy-store revision for the candidate arm (0 falls back to --candidate-policy-file)",
+    )
+    replay_parser.add_argument(
+        "--candidate-policy-file",
+        default="configs/kelp_policy_candidate.json",
+        help="Self-contained candidate policy payload when the revision is absent from the store",
+    )
+    replay_parser.add_argument(
+        "--baseline-policy-file",
+        default="",
+        help="Optional self-contained baseline policy payload overriding the revision lookup",
+    )
+    replay_parser.add_argument("--withdrawal-file", default="sample_data/survival_withdrawals.json")
+    replay_parser.add_argument("--top-k", type=int, default=8)
+    replay_parser.add_argument("--eval-k", type=int, default=3)
+    replay_parser.add_argument("--report-file", default="", help="Optional path to atomically write the report JSON")
+
     return parser
 
 
@@ -64,6 +103,115 @@ def _open_pipeline(args: argparse.Namespace) -> tuple[KelpSporePipeline, tempfil
     temp_ctx = tempfile.TemporaryDirectory(prefix="kelp_cli_")
     db_file = Path(temp_ctx.name) / "cli_wal.sqlite"
     return KelpSporePipeline(db_path=db_file, config_dir=cfg_dir), temp_ctx
+
+
+def _resolve_repo_path(raw_path: str) -> Path:
+    path = Path(raw_path)
+    if path.is_file():
+        return path
+    pkg_root = Path(__file__).resolve().parents[2]
+    return pkg_root / raw_path
+
+
+def _freeze_snapshots(replay_service, args: argparse.Namespace):
+    """Freeze baseline/candidate policy snapshots from revisions or self-contained payload files."""
+    if args.baseline_policy_file:
+        baseline_payload = json.loads(_resolve_repo_path(args.baseline_policy_file).read_text(encoding="utf-8"))
+        baseline_snapshot = replay_service.snapshot_policy_payload(ReplayArm.BASELINE, baseline_payload)
+    else:
+        baseline_snapshot = replay_service.snapshot_policy_revision(
+            ReplayArm.BASELINE, args.baseline_revision
+        )
+
+    if args.candidate_revision and args.candidate_revision > 0:
+        candidate_snapshot = replay_service.snapshot_policy_revision(
+            ReplayArm.CANDIDATE, args.candidate_revision
+        )
+    else:
+        candidate_path = _resolve_repo_path(args.candidate_policy_file)
+        if not candidate_path.is_file():
+            raise FileNotFoundError(f"CANDIDATE_POLICY_FILE_NOT_FOUND:{candidate_path}")
+        candidate_payload = json.loads(candidate_path.read_text(encoding="utf-8"))
+        candidate_snapshot = replay_service.snapshot_policy_payload(
+            ReplayArm.CANDIDATE, candidate_payload
+        )
+    return baseline_snapshot, candidate_snapshot
+
+
+def _handle_replay(pipeline: KelpSporePipeline, args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    replay_db = args.replay_db or str(
+        Path(tempfile.gettempdir()) / "kelp_replay" / f"{args.run_id}.sqlite"
+    )
+    Path(replay_db).parent.mkdir(parents=True, exist_ok=True)
+    replay_service = pipeline.build_replay_service(replay_db)
+
+    try:
+        if args.action in {"run", "resume"}:
+            request_path = _resolve_repo_path(args.request_file)
+            if not request_path.is_file():
+                return 2, {
+                    "ok": False,
+                    "command": "replay",
+                    "error": {"error_code": "REPLAY_REQUEST_FILE_NOT_FOUND", "path": args.request_file},
+                }
+            request_doc = json.loads(request_path.read_text(encoding="utf-8"))
+            baseline_snapshot, candidate_snapshot = _freeze_snapshots(replay_service, args)
+            run_request = ReplayRunRequest(
+                run_id=args.run_id,
+                requests=tuple(request_doc.get("requests", [])),
+                baseline_snapshot=baseline_snapshot,
+                candidate_snapshot=candidate_snapshot,
+                top_k=args.top_k,
+                eval_k=args.eval_k,
+            )
+            report = replay_service.start_or_resume_run(run_request)
+            payload = {"ok": True, "command": "replay", "action": args.action, "replay_db": replay_db, "report": report.to_dict()}
+            if args.report_file:
+                _atomic_write_report(args.report_file, payload)
+            return 0, payload
+
+        if args.action == "withdraw":
+            withdrawal_path = _resolve_repo_path(args.withdrawal_file)
+            if not withdrawal_path.is_file():
+                return 2, {
+                    "ok": False,
+                    "command": "replay",
+                    "error": {"error_code": "WITHDRAWAL_FILE_NOT_FOUND", "path": args.withdrawal_file},
+                }
+            withdrawal_doc = json.loads(withdrawal_path.read_text(encoding="utf-8"))
+            messages = [WithdrawalMessage.from_mapping(item) for item in withdrawal_doc.get("withdrawals", [])]
+            report = replay_service.register_withdrawals(args.run_id, messages)
+            return 0, {"ok": True, "command": "replay", "action": "withdraw", "report": report.to_dict()}
+
+        report = replay_service.get_run_report(args.run_id)
+        payload = {"ok": True, "command": "replay", "action": "report", "report": report.to_dict()}
+        if args.report_file:
+            _atomic_write_report(args.report_file, payload)
+        return 0, payload
+    except LookupError as exc:
+        return 2, {"ok": False, "command": "replay", "error": {"error_code": "REPLAY_RUN_NOT_FOUND", "message": str(exc)}}
+    except (OSError, ValueError, KeyError) as exc:
+        return 2, {"ok": False, "command": "replay", "error": {"error_code": "REPLAY_INPUT_INVALID", "message": str(exc)}}
+
+
+def _atomic_write_report(raw_target: str, payload: dict[str, Any]) -> None:
+    target = Path(raw_target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=str(target.parent), prefix=f".{target.stem}_", suffix=".tmp", delete=False
+        ) as tmp_file:
+            tmp_path = tmp_file.name
+            tmp_file.write(serialized)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
 
 def execute_cli(argv: Sequence[str] | None = None) -> tuple[int, dict[str, Any]]:
@@ -149,6 +297,9 @@ def execute_cli(argv: Sequence[str] | None = None) -> tuple[int, dict[str, Any]]
                     return 2, {"ok": False, "command": "eval", "error": {"error_code": "EVAL_FILE_NOT_FOUND", "path": args.eval_file}}
             summary = pipeline.evaluator.evaluate_json_file(eval_path, default_k=args.k)
             return 0, {"ok": True, "command": "eval", "summary": summary.to_dict()}
+
+        if args.command == "replay":
+            return _handle_replay(pipeline, args)
 
         return 2, {"ok": False, "error": {"error_code": "UNKNOWN_COMMAND"}}
     finally:

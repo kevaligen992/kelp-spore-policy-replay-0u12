@@ -216,5 +216,124 @@ class TestEndToEnd(unittest.TestCase):
                 thread.join(timeout=2)
 
 
+    def test_cli_replay_run_report_and_withdraw_subcommands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "cli_prod.sqlite")
+            replay_db = str(Path(tmp) / "cli_replay.sqlite")
+            code_run, out_run = execute_cli(
+                [
+                    "--db-path", db, "replay", "--action", "run",
+                    "--run-id", "CLI-REPLAY-1", "--replay-db", replay_db,
+                    "--top-k", "3",
+                ]
+            )
+            self.assertEqual(code_run, 0)
+            report = out_run["report"]
+            self.assertEqual(report["status"], "COMPLETED")
+            self.assertEqual(report["processed_requests"], report["total_requests"])
+            self.assertEqual(report["usable_scope"], "FULLY_USABLE")
+            self.assertNotEqual(
+                report["baseline_snapshot"]["config_hash"],
+                report["candidate_snapshot"]["config_hash"],
+            )
+
+            code_wd, out_wd = execute_cli(
+                [
+                    "--db-path", db, "replay", "--action", "withdraw",
+                    "--run-id", "CLI-REPLAY-1", "--replay-db", replay_db,
+                ]
+            )
+            self.assertEqual(code_wd, 0)
+            self.assertEqual(out_wd["report"]["usable_scope"], "PARTIALLY_USABLE")
+            self.assertIn("SGW", out_wd["report"]["suspended_sea_areas"])
+
+            # Re-running (resume) reuses checkpoints and keeps the withdrawal state.
+            code_resume, out_resume = execute_cli(
+                [
+                    "--db-path", db, "replay", "--action", "resume",
+                    "--run-id", "CLI-REPLAY-1", "--replay-db", replay_db,
+                    "--top-k", "3",
+                ]
+            )
+            self.assertEqual(code_resume, 0)
+            self.assertEqual(
+                out_resume["report"]["processed_requests"], report["total_requests"]
+            )
+            self.assertEqual(out_resume["report"]["usable_scope"], "PARTIALLY_USABLE")
+
+    def test_http_server_replay_runs_and_withdrawal_endpoints(self) -> None:
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = KelpSporePipeline(db_path=Path(tmp) / "http_replay.sqlite")
+            replay_db = str(Path(tmp) / "http_replay_wal.sqlite")
+            candidate_policy = _json.loads(
+                (Path(__file__).resolve().parents[1] / "configs" / "kelp_policy_candidate.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            requests_doc = _json.loads(
+                (Path(__file__).resolve().parents[1] / "sample_data" / "historical_dispatch_requests.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            srv = KelpHttpServer(("127.0.0.1", 0), pipeline=pipe, export_dir=Path(tmp) / "exports")
+            port = srv.server_address[1]
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            try:
+                run_body = {
+                    "run_id": "HTTP-REPLAY-1",
+                    "replay_db": replay_db,
+                    "top_k": 3,
+                    "baseline_revision": 1,
+                    "candidate_snapshot": {"payload": candidate_policy},
+                    "requests": requests_doc["requests"],
+                }
+                run_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/replay/runs",
+                    data=_json.dumps(run_body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(run_req, timeout=5) as resp:
+                    run_resp = _json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(run_resp["data"]["report"]["status"], "COMPLETED")
+
+                get_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/replay/runs?run_id=HTTP-REPLAY-1&replay_db={replay_db}",
+                    method="GET",
+                )
+                with urllib.request.urlopen(get_req, timeout=5) as resp:
+                    get_resp = _json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(get_resp["data"]["sea_area_comparisons"])
+
+                withdraw_body = {
+                    "run_id": "HTTP-REPLAY-1",
+                    "replay_db": replay_db,
+                    "withdrawals": [
+                        {
+                            "survival_record_id": "SURV-LOT-SGW-901-A",
+                            "withdrawn_at_utc": "2026-12-03T09:20:00Z",
+                            "reason": "late contamination notice",
+                        }
+                    ],
+                }
+                wd_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/replay/withdrawals",
+                    data=_json.dumps(withdraw_body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(wd_req, timeout=5) as resp:
+                    wd_resp = _json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(wd_resp["data"]["usable_scope"], "PARTIALLY_USABLE")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                pipe.close()
+                thread.join(timeout=2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,8 @@ from kelp_spore_recall.redtide_rule_hub.service import RedtideRuleHubService
 from kelp_spore_recall.spore_query_intake.contracts import SporeIntakeValidationError
 from kelp_spore_recall.spore_query_intake.service import SporeQueryIntakeService
 from kelp_spore_recall.spore_recall_eval.service import SporeRecallEvalService
+from kelp_spore_recall.spore_replay_compare.service import SporeReplayCompareService
+from kelp_spore_recall.spore_replay_compare.store import ReplayWalStore
 
 
 def resolve_default_paths() -> tuple[Path, Path]:
@@ -63,6 +65,7 @@ class KelpSporePipeline:
             dispatch_log=self.dispatch_log,
         )
         self.evaluator = SporeRecallEvalService()
+        self._replay_services: dict[str, SporeReplayCompareService] = {}
 
     @staticmethod
     def _load_catalog(seed_path: Path) -> tuple[SporeCurtainLot, ...]:
@@ -72,7 +75,29 @@ class KelpSporePipeline:
         return tuple(SporeCurtainLot.from_mapping(item) for item in raw.get("curtains", []))
 
     def close(self) -> None:
+        for replay_service in self._replay_services.values():
+            replay_service.close()
+        self._replay_services.clear()
         self.store.close()
+
+    def build_replay_service(self, replay_db_path: str | Path) -> SporeReplayCompareService:
+        """Build an isolated two-policy replay service backed by its own replay WAL.
+
+        The production policy store is passed only as a read-only source for freezing revision
+        snapshots; the replay service never writes to it, the dispatch ledger, or catalog quotas.
+        """
+        replay_db_path = str(replay_db_path)
+        existing = self._replay_services.get(replay_db_path)
+        if existing is not None:
+            return existing
+        replay_store = ReplayWalStore(replay_db_path)
+        service = SporeReplayCompareService(
+            replay_store=replay_store,
+            catalog=self.catalog,
+            source_policy_store=self.store,
+        )
+        self._replay_services[replay_db_path] = service
+        return service
 
     def dispatch_request(
         self,
